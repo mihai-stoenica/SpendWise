@@ -137,43 +137,90 @@ class TransactionView(ctk.CTkFrame):
             command=self._reset_form,
         )
 
-        export_frame = ctk.CTkFrame(self)
-        export_frame.grid(row=2, column=0, padx=16, pady=(4, 4), sticky="ew")
-        export_frame.grid_columnconfigure(1, weight=1)
-        export_frame.grid_columnconfigure(4, weight=1)
+        filter_frame = ctk.CTkFrame(self)
+        filter_frame.grid(row=2, column=0, padx=16, pady=(4, 4), sticky="ew")
+        filter_frame.grid_columnconfigure(1, weight=1)
+        filter_frame.grid_columnconfigure(4, weight=1)
 
-        ctk.CTkLabel(export_frame, text="Export From:").grid(
-            row=0, column=0, padx=(12, 6), pady=8, sticky="w"
+        ctk.CTkLabel(filter_frame, text="Search:").grid(
+            row=0, column=0, padx=(12, 6), pady=(8, 4), sticky="w"
         )
-        self._export_from_entry = ctk.CTkEntry(export_frame, placeholder_text="YYYY-MM-DD")
-        self._export_from_entry.grid(row=0, column=1, padx=4, pady=8, sticky="ew")
+        self._search_entry = ctk.CTkEntry(
+            filter_frame,
+            placeholder_text="Search note or category...",
+        )
+        self._search_entry.grid(row=0, column=1, columnspan=2, padx=4, pady=(8, 4), sticky="ew")
+        self._search_entry.bind("<Return>", lambda _: self._apply_filters())
+
+        ctk.CTkLabel(filter_frame, text="Category:").grid(
+            row=0, column=3, padx=(8, 6), pady=(8, 4), sticky="w"
+        )
+        self._filter_category_menu = ctk.CTkOptionMenu(
+            filter_frame,
+            values=["All Categories"],
+            command=lambda _: self._apply_filters(),
+        )
+        self._filter_category_menu.set("All Categories")
+        self._filter_category_menu.grid(
+            row=0, column=4, columnspan=2, padx=4, pady=(8, 4), sticky="ew"
+        )
+
+        filter_btns = ctk.CTkFrame(filter_frame, fg_color="transparent")
+        filter_btns.grid(row=0, column=6, padx=(4, 12), pady=(8, 4), sticky="e")
         ctk.CTkButton(
-            export_frame,
+            filter_btns,
+            text="Filter",
+            width=70,
+            command=self._apply_filters,
+        ).grid(row=0, column=0, padx=(0, 4))
+        ctk.CTkButton(
+            filter_btns,
+            text="Clear",
+            width=60,
+            fg_color="gray40",
+            command=self._clear_filters,
+        ).grid(row=0, column=1)
+
+        ctk.CTkLabel(filter_frame, text="From:").grid(
+            row=1, column=0, padx=(12, 6), pady=(4, 8), sticky="w"
+        )
+        self._filter_from_entry = ctk.CTkEntry(filter_frame, placeholder_text="YYYY-MM-DD")
+        self._filter_from_entry.grid(row=1, column=1, padx=4, pady=(4, 8), sticky="ew")
+        self._filter_from_entry.bind("<Return>", lambda _: self._apply_filters())
+        ctk.CTkButton(
+            filter_frame,
             text="Pick",
             width=55,
-            command=lambda: self._open_date_picker(self._export_from_entry),
-        ).grid(row=0, column=2, padx=(2, 8), pady=8)
+            command=lambda: self._open_date_picker(
+                self._filter_from_entry,
+                on_picked=self._apply_filters,
+            ),
+        ).grid(row=1, column=2, padx=(2, 8), pady=(4, 8))
 
-        ctk.CTkLabel(export_frame, text="To:").grid(
-            row=0, column=3, padx=(6, 6), pady=8, sticky="w"
+        ctk.CTkLabel(filter_frame, text="To:").grid(
+            row=1, column=3, padx=(8, 6), pady=(4, 8), sticky="w"
         )
-        self._export_to_entry = ctk.CTkEntry(export_frame, placeholder_text="YYYY-MM-DD")
-        self._export_to_entry.grid(row=0, column=4, padx=4, pady=8, sticky="ew")
+        self._filter_to_entry = ctk.CTkEntry(filter_frame, placeholder_text="YYYY-MM-DD")
+        self._filter_to_entry.grid(row=1, column=4, padx=4, pady=(4, 8), sticky="ew")
+        self._filter_to_entry.bind("<Return>", lambda _: self._apply_filters())
         ctk.CTkButton(
-            export_frame,
+            filter_frame,
             text="Pick",
             width=55,
-            command=lambda: self._open_date_picker(self._export_to_entry),
-        ).grid(row=0, column=5, padx=(2, 10), pady=8)
+            command=lambda: self._open_date_picker(
+                self._filter_to_entry,
+                on_picked=self._apply_filters,
+            ),
+        ).grid(row=1, column=5, padx=(2, 8), pady=(4, 8))
 
         self._export_btn = ctk.CTkButton(
-            export_frame,
+            filter_frame,
             text="Export CSV",
-            width=110,
+            width=134,
             command=self._handle_export_csv,
             state="normal" if self._export_service is not None else "disabled",
         )
-        self._export_btn.grid(row=0, column=6, padx=(4, 12), pady=8)
+        self._export_btn.grid(row=1, column=6, padx=(4, 12), pady=(4, 8), sticky="e")
 
         self._status_label = ctk.CTkLabel(self, text="", text_color="tomato")
         self._status_label.grid(row=3, column=0, padx=16, pady=(0, 4), sticky="w")
@@ -182,29 +229,57 @@ class TransactionView(ctk.CTkFrame):
         self._list_frame.grid(row=4, column=0, padx=16, pady=(4, 12), sticky="nsew")
         self._list_frame.grid_columnconfigure(0, weight=1)
 
-    def _open_date_picker(self, target_entry: ctk.CTkEntry) -> None:
+    def _open_date_picker(
+        self,
+        target_entry: ctk.CTkEntry,
+        on_picked: Callable[[], None] | None = None,
+    ) -> None:
         raw = target_entry.get().strip()
         try:
             current = dt_date.fromisoformat(raw)
         except ValueError:
             current = dt_date.today()
 
-        DatePickerPopup(
-            self,
-            initial_date=current,
-            on_select=lambda iso_date: self._set_entry_date(target_entry, iso_date),
-        )
+        def _handle_pick(iso_date: str) -> None:
+            self._set_entry_date(target_entry, iso_date)
+            if on_picked is not None:
+                on_picked()
+
+        DatePickerPopup(self, initial_date=current, on_select=_handle_pick)
 
     def _set_entry_date(self, target_entry: ctk.CTkEntry, iso_date: str) -> None:
         target_entry.delete(0, "end")
         target_entry.insert(0, iso_date)
 
+    def _get_filter_params(self) -> tuple[str | None, str | None, int | None, str | None]:
+        start_date = self._filter_from_entry.get().strip() or None
+        end_date = self._filter_to_entry.get().strip() or None
+        text = self._search_entry.get().strip() or None
+        cat_name = self._filter_category_menu.get()
+        category_id: int | None = None
+        if cat_name != "All Categories":
+            cat = self._categories_by_name.get(cat_name)
+            category_id = cat.id if cat is not None else None
+        return start_date, end_date, category_id, text
+
+    def _apply_filters(self) -> None:
+        self._status_label.configure(text="")
+        self._refresh_list()
+
+    def _clear_filters(self) -> None:
+        self._search_entry.delete(0, "end")
+        self._filter_from_entry.delete(0, "end")
+        self._filter_to_entry.delete(0, "end")
+        self._filter_category_menu.set("All Categories")
+        self._status_label.configure(text="")
+        self._refresh_list()
+
     def _handle_export_csv(self) -> None:
         if self._export_service is None:
             return
 
-        start_date = self._export_from_entry.get().strip() or None
-        end_date = self._export_to_entry.get().strip() or None
+        start_date = self._filter_from_entry.get().strip() or None
+        end_date = self._filter_to_entry.get().strip() or None
         default_filename = f"SpendWise_Transactions_{self._profile_name}.csv"
 
         chosen_path = filedialog.asksaveasfilename(
@@ -245,6 +320,12 @@ class TransactionView(ctk.CTkFrame):
             self._category_menu.configure(values=names)
             self._category_menu.set(current if current in self._categories_by_name else names[0])
 
+        filter_options = ["All Categories", *names]
+        current_filter = self._filter_category_menu.get()
+        self._filter_category_menu.configure(values=filter_options)
+        if current_filter not in filter_options:
+            self._filter_category_menu.set("All Categories")
+
     def _refresh_summary(self) -> None:
         summary = self._tx_service.get_summary()
         self._income_label.configure(text=f"Income: {format_minor_amount(summary['income'])} RON")
@@ -259,11 +340,34 @@ class TransactionView(ctk.CTkFrame):
         for child in self._list_frame.winfo_children():
             child.destroy()
 
-        transactions = self._tx_service.list_transactions()
+        start_date, end_date, category_id, text = self._get_filter_params()
+        has_active_filter = any(v is not None for v in (start_date, end_date, category_id, text))
+
+        try:
+            transactions = self._tx_service.search_transactions(
+                start_date=start_date,
+                end_date=end_date,
+                category_id=category_id,
+                text=text,
+            )
+        except ValueError as exc:
+            self._status_label.configure(text=str(exc), text_color="tomato")
+            return
+
+        if has_active_filter:
+            self._list_frame.configure(label_text=f"Transactions ({len(transactions)} matching)")
+        else:
+            self._list_frame.configure(label_text=f"Transactions ({len(transactions)})")
+
         if not transactions:
+            empty_msg = (
+                "No matching transactions found."
+                if has_active_filter
+                else "No transactions recorded yet."
+            )
             ctk.CTkLabel(
                 self._list_frame,
-                text="No transactions recorded yet.",
+                text=empty_msg,
             ).grid(row=0, column=0, padx=12, pady=12, sticky="w")
             return
 

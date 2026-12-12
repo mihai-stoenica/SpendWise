@@ -198,3 +198,59 @@ def test_dashboard_chart_aggregations(temp_db_path: Path) -> None:
         ("2026-11-05", 600000),
         ("2026-11-08", 590000),
     ]
+
+
+def test_search_and_filter_transactions(temp_db_path: Path) -> None:
+    cat_repo = CategoryRepository(temp_db_path)
+    cat_service = CategoryService(cat_repo)
+    cats = {c.name: c.id for c in cat_service.list_categories()}
+
+    tx_service = TransactionService(TransactionRepository(temp_db_path), category_repo=cat_repo)
+    assert tx_service.search_transactions() == []
+
+    tx_service.add_transaction(
+        "2026-10-02", "120.00", "expense", cats["Groceries"], note="Kaufland"
+    )
+    tx_service.add_transaction(
+        "2026-11-05", "85.00", "expense", cats["Groceries"], note="Lidl shop"
+    )
+    tx_service.add_transaction("2026-11-12", "55.00", "expense", cats["Dining"], note="Pizza Hut")
+    tx_service.add_transaction(
+        "2026-12-01", "5000.00", "income", cats["Salary"], note="Monthly pay"
+    )
+
+    assert len(tx_service.search_transactions(start_date="   ", end_date="", text="   ")) == 4
+
+    by_date = tx_service.search_transactions(start_date="2026-11-01", end_date="2026-11-30")
+    assert [t.note for t in by_date] == ["Pizza Hut", "Lidl shop"]
+
+    by_category = tx_service.search_transactions(category_id=cats["Groceries"])
+    assert [t.note for t in by_category] == ["Lidl shop", "Kaufland"]
+
+    by_note = tx_service.search_transactions(text="kauf")
+    assert [t.note for t in by_note] == ["Kaufland"]
+
+    by_cat_text = tx_service.search_transactions(text="DINING")
+    assert [t.note for t in by_cat_text] == ["Pizza Hut"]
+
+    combined = tx_service.search_transactions(
+        start_date="2026-11-01",
+        end_date="2026-12-31",
+        category_id=cats["Groceries"],
+        text="lidl",
+    )
+    assert len(combined) == 1
+    assert combined[0].note == "Lidl shop"
+
+
+def test_search_transactions_validation_errors(temp_db_path: Path) -> None:
+    tx_service = TransactionService(TransactionRepository(temp_db_path))
+
+    with pytest.raises(ValueError, match="YYYY-MM-DD"):
+        tx_service.search_transactions(start_date="12-12-2026")
+
+    with pytest.raises(ValueError, match="YYYY-MM-DD"):
+        tx_service.search_transactions(end_date="invalid")
+
+    with pytest.raises(ValueError, match="Start date cannot be after end date"):
+        tx_service.search_transactions(start_date="2026-12-10", end_date="2026-11-01")

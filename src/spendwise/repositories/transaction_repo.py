@@ -33,6 +33,45 @@ class TransactionRepository:
             ).fetchall()
         return [self._row_to_transaction(row) for row in rows]
 
+    def search(
+        self,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        category_id: int | None = None,
+        text: str | None = None,
+    ) -> list[Transaction]:
+        clauses: list[str] = []
+        params: list[str | int] = []
+
+        if start_date is not None:
+            clauses.append("t.date >= ?")
+            params.append(start_date)
+        if end_date is not None:
+            clauses.append("t.date <= ?")
+            params.append(end_date)
+        if category_id is not None:
+            clauses.append("t.category_id = ?")
+            params.append(category_id)
+        if text is not None:
+            pattern = f"%{text.lower()}%"
+            clauses.append(
+                "(LOWER(COALESCE(t.note, '')) LIKE ? OR LOWER(COALESCE(c.name, '')) LIKE ?)"
+            )
+            params.extend([pattern, pattern])
+
+        where_sql = f"WHERE {' AND '.join(clauses)} " if clauses else ""
+        query = (
+            "SELECT t.id, t.date, t.amount, t.type, t.category_id, t.note, "
+            "t.attachment_path, t.created_at "
+            "FROM transactions t "
+            "LEFT JOIN categories c ON c.id = t.category_id "
+            f"{where_sql}"
+            "ORDER BY t.date DESC, t.id DESC;"
+        )
+        with get_connection(self._db_path) as conn:
+            rows = conn.execute(query, params).fetchall()
+        return [self._row_to_transaction(row) for row in rows]
+
     def get_by_id(self, transaction_id: int) -> Transaction | None:
         with get_connection(self._db_path) as conn:
             row = conn.execute(

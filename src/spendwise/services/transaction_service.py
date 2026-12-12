@@ -52,6 +52,14 @@ class TransactionService:
             raise ValueError("Date must be in YYYY-MM-DD format.") from exc
         return cleaned
 
+    def _validate_optional_date(self, date_str: str | None) -> str | None:
+        if date_str is None:
+            return None
+        cleaned = date_str.strip()
+        if not cleaned:
+            return None
+        return self._validate_date(cleaned)
+
     def _validate_type(self, tx_type: str) -> TransactionType:
         cleaned = tx_type.strip().lower()
         if cleaned not in VALID_TYPES:
@@ -67,6 +75,29 @@ class TransactionService:
 
     def list_transactions(self) -> list[Transaction]:
         return self._repo.list_all()
+
+    def search_transactions(
+        self,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        category_id: int | None = None,
+        text: str | None = None,
+    ) -> list[Transaction]:
+        valid_start = self._validate_optional_date(start_date)
+        valid_end = self._validate_optional_date(end_date)
+        if valid_start is not None and valid_end is not None and valid_start > valid_end:
+            raise ValueError("Start date cannot be after end date.")
+
+        cleaned_text = text.strip() if text is not None else None
+        if cleaned_text == "":
+            cleaned_text = None
+
+        return self._repo.search(
+            start_date=valid_start,
+            end_date=valid_end,
+            category_id=category_id,
+            text=cleaned_text,
+        )
 
     def get_transaction(self, transaction_id: int) -> Transaction:
         tx = self._repo.get_by_id(transaction_id)
