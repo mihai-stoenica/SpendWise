@@ -1,10 +1,13 @@
 from collections.abc import Callable
 from datetime import date as dt_date
+from pathlib import Path
+from tkinter import filedialog
 
 import customtkinter as ctk
 
 from spendwise.models import Category, Transaction
 from spendwise.services.category_service import CategoryService
+from spendwise.services.export_service import ExportService
 from spendwise.services.transaction_service import TransactionService, format_minor_amount
 from spendwise.ui.date_picker import DatePickerPopup
 
@@ -15,11 +18,15 @@ class TransactionView(ctk.CTkFrame):
         master: ctk.CTk | ctk.CTkFrame,
         transaction_service: TransactionService,
         category_service: CategoryService,
+        export_service: ExportService | None = None,
+        profile_name: str = "Default",
         on_changed: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(master)
         self._tx_service = transaction_service
         self._cat_service = category_service
+        self._export_service = export_service
+        self._profile_name = profile_name
         self._on_changed = on_changed
         self._categories_by_name: dict[str, Category] = {}
         self._categories_by_id: dict[int, Category] = {}
@@ -30,7 +37,7 @@ class TransactionView(ctk.CTkFrame):
 
     def _build_ui(self) -> None:
         self.grid_columnconfigure(0, weight=1)
-        self.grid_rowconfigure(3, weight=1)
+        self.grid_rowconfigure(4, weight=1)
 
         summary_frame = ctk.CTkFrame(self)
         summary_frame.grid(row=0, column=0, padx=16, pady=(12, 6), sticky="ew")
@@ -96,7 +103,7 @@ class TransactionView(ctk.CTkFrame):
             date_box,
             text="Pick",
             width=60,
-            command=self._open_date_picker,
+            command=lambda: self._open_date_picker(self._date_entry),
         ).grid(row=0, column=1)
 
         ctk.CTkLabel(form_frame, text="Category:").grid(
@@ -130,25 +137,98 @@ class TransactionView(ctk.CTkFrame):
             command=self._reset_form,
         )
 
+        export_frame = ctk.CTkFrame(self)
+        export_frame.grid(row=2, column=0, padx=16, pady=(4, 4), sticky="ew")
+        export_frame.grid_columnconfigure(1, weight=1)
+        export_frame.grid_columnconfigure(4, weight=1)
+
+        ctk.CTkLabel(export_frame, text="Export From:").grid(
+            row=0, column=0, padx=(12, 6), pady=8, sticky="w"
+        )
+        self._export_from_entry = ctk.CTkEntry(export_frame, placeholder_text="YYYY-MM-DD")
+        self._export_from_entry.grid(row=0, column=1, padx=4, pady=8, sticky="ew")
+        ctk.CTkButton(
+            export_frame,
+            text="Pick",
+            width=55,
+            command=lambda: self._open_date_picker(self._export_from_entry),
+        ).grid(row=0, column=2, padx=(2, 8), pady=8)
+
+        ctk.CTkLabel(export_frame, text="To:").grid(
+            row=0, column=3, padx=(6, 6), pady=8, sticky="w"
+        )
+        self._export_to_entry = ctk.CTkEntry(export_frame, placeholder_text="YYYY-MM-DD")
+        self._export_to_entry.grid(row=0, column=4, padx=4, pady=8, sticky="ew")
+        ctk.CTkButton(
+            export_frame,
+            text="Pick",
+            width=55,
+            command=lambda: self._open_date_picker(self._export_to_entry),
+        ).grid(row=0, column=5, padx=(2, 10), pady=8)
+
+        self._export_btn = ctk.CTkButton(
+            export_frame,
+            text="Export CSV",
+            width=110,
+            command=self._handle_export_csv,
+            state="normal" if self._export_service is not None else "disabled",
+        )
+        self._export_btn.grid(row=0, column=6, padx=(4, 12), pady=8)
+
         self._status_label = ctk.CTkLabel(self, text="", text_color="tomato")
-        self._status_label.grid(row=2, column=0, padx=16, pady=(0, 4), sticky="w")
+        self._status_label.grid(row=3, column=0, padx=16, pady=(0, 4), sticky="w")
 
         self._list_frame = ctk.CTkScrollableFrame(self, label_text="Transactions")
-        self._list_frame.grid(row=3, column=0, padx=16, pady=(4, 12), sticky="nsew")
+        self._list_frame.grid(row=4, column=0, padx=16, pady=(4, 12), sticky="nsew")
         self._list_frame.grid_columnconfigure(0, weight=1)
 
-    def _open_date_picker(self) -> None:
-        raw = self._date_entry.get().strip()
+    def _open_date_picker(self, target_entry: ctk.CTkEntry) -> None:
+        raw = target_entry.get().strip()
         try:
             current = dt_date.fromisoformat(raw)
         except ValueError:
             current = dt_date.today()
 
-        DatePickerPopup(self, initial_date=current, on_select=self._set_date_str)
+        DatePickerPopup(
+            self,
+            initial_date=current,
+            on_select=lambda iso_date: self._set_entry_date(target_entry, iso_date),
+        )
 
-    def _set_date_str(self, iso_date: str) -> None:
-        self._date_entry.delete(0, "end")
-        self._date_entry.insert(0, iso_date)
+    def _set_entry_date(self, target_entry: ctk.CTkEntry, iso_date: str) -> None:
+        target_entry.delete(0, "end")
+        target_entry.insert(0, iso_date)
+
+    def _handle_export_csv(self) -> None:
+        if self._export_service is None:
+            return
+
+        start_date = self._export_from_entry.get().strip() or None
+        end_date = self._export_to_entry.get().strip() or None
+        default_filename = f"SpendWise_Transactions_{self._profile_name}.csv"
+
+        chosen_path = filedialog.asksaveasfilename(
+            parent=self.winfo_toplevel(),
+            title="Export Transactions to CSV",
+            defaultextension=".csv",
+            initialfile=default_filename,
+            filetypes=[("CSV files", "*.csv")],
+        )
+        if not chosen_path:
+            return
+
+        try:
+            count = self._export_service.export_to_csv(
+                output_path=Path(chosen_path),
+                start_date=start_date,
+                end_date=end_date,
+            )
+            self._status_label.configure(
+                text=f"Exported {count} transactions to {Path(chosen_path).name}",
+                text_color="#2ecc71",
+            )
+        except (ValueError, OSError) as exc:
+            self._status_label.configure(text=str(exc), text_color="tomato")
 
     def refresh_all(self) -> None:
         self._refresh_category_options()
@@ -287,7 +367,7 @@ class TransactionView(ctk.CTkFrame):
             if self._on_changed is not None:
                 self._on_changed()
         except ValueError as exc:
-            self._status_label.configure(text=str(exc))
+            self._status_label.configure(text=str(exc), text_color="tomato")
 
     def _handle_delete(self, transaction_id: int) -> None:
         try:
@@ -299,4 +379,4 @@ class TransactionView(ctk.CTkFrame):
             if self._on_changed is not None:
                 self._on_changed()
         except ValueError as exc:
-            self._status_label.configure(text=str(exc))
+            self._status_label.configure(text=str(exc), text_color="tomato")

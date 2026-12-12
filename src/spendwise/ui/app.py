@@ -2,13 +2,17 @@ import customtkinter as ctk
 
 from spendwise.models import Profile
 from spendwise.paths import get_profile_db_path
+from spendwise.repositories.budget_repo import BudgetRepository
 from spendwise.repositories.category_repo import CategoryRepository
 from spendwise.repositories.transaction_repo import TransactionRepository
+from spendwise.services.budget_service import BudgetService
 from spendwise.services.category_service import CategoryService
+from spendwise.services.export_service import ExportService
 from spendwise.services.profile_service import ProfileService
 from spendwise.services.report_service import ReportService
 from spendwise.services.seed_service import seed_demo_transactions
 from spendwise.services.transaction_service import TransactionService
+from spendwise.ui.budget_view import BudgetView
 from spendwise.ui.category_view import CategoryView
 from spendwise.ui.dashboard_view import DashboardView
 from spendwise.ui.profile_view import ProfileView
@@ -72,9 +76,21 @@ class SpendWiseApp(ctk.CTk):
             base_dir=self._profile_service.profiles_dir.parent,
         )
         category_repo = CategoryRepository(db_path)
+        transaction_repo = TransactionRepository(db_path)
+        budget_repo = BudgetRepository(db_path)
+
         category_service = CategoryService(category_repo)
         transaction_service = TransactionService(
-            TransactionRepository(db_path),
+            transaction_repo,
+            category_repo=category_repo,
+        )
+        budget_service = BudgetService(
+            budget_repo,
+            category_repo=category_repo,
+            transaction_repo=transaction_repo,
+        )
+        export_service = ExportService(
+            transaction_repo,
             category_repo=category_repo,
         )
         report_service = ReportService(transaction_service)
@@ -82,12 +98,17 @@ class SpendWiseApp(ctk.CTk):
         tabs = ctk.CTkTabview(shell)
         tabs.grid(row=1, column=0, padx=16, pady=(4, 16), sticky="nsew")
         tabs.add("Transactions")
+        tabs.add("Budgets")
         tabs.add("Dashboard")
         tabs.add("Categories")
 
         transactions_tab = tabs.tab("Transactions")
         transactions_tab.grid_rowconfigure(0, weight=1)
         transactions_tab.grid_columnconfigure(0, weight=1)
+
+        budgets_tab = tabs.tab("Budgets")
+        budgets_tab.grid_rowconfigure(0, weight=1)
+        budgets_tab.grid_columnconfigure(0, weight=1)
 
         dashboard_tab = tabs.tab("Dashboard")
         dashboard_tab.grid_rowconfigure(0, weight=1)
@@ -106,16 +127,31 @@ class SpendWiseApp(ctk.CTk):
         dashboard_view.grid(row=0, column=0, sticky="nsew")
         self._dashboard_view = dashboard_view
 
+        budget_view = BudgetView(
+            budgets_tab,
+            budget_service=budget_service,
+            category_service=category_service,
+            transaction_service=transaction_service,
+        )
+        budget_view.grid(row=0, column=0, sticky="nsew")
+
+        def _on_transactions_changed() -> None:
+            dashboard_view.refresh_charts()
+            budget_view.refresh_all()
+
         tx_view = TransactionView(
             transactions_tab,
             transaction_service=transaction_service,
             category_service=category_service,
-            on_changed=dashboard_view.refresh_charts,
+            export_service=export_service,
+            profile_name=profile.name,
+            on_changed=_on_transactions_changed,
         )
         tx_view.grid(row=0, column=0, sticky="nsew")
 
         def _on_categories_changed() -> None:
             tx_view.refresh_all()
+            budget_view.refresh_all()
             dashboard_view.refresh_charts()
 
         category_view = CategoryView(
@@ -132,6 +168,7 @@ class SpendWiseApp(ctk.CTk):
                 months=6,
             )
             tx_view.refresh_all()
+            budget_view.refresh_all()
             dashboard_view.refresh_charts()
 
         ctk.CTkButton(
