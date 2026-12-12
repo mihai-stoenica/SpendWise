@@ -1,7 +1,7 @@
 import customtkinter as ctk
 
 from spendwise.models import Profile
-from spendwise.paths import get_profile_db_path
+from spendwise.paths import get_profile_attachments_dir, get_profile_db_path
 from spendwise.repositories.budget_repo import BudgetRepository
 from spendwise.repositories.category_repo import CategoryRepository
 from spendwise.repositories.transaction_repo import TransactionRepository
@@ -71,10 +71,9 @@ class SpendWiseApp(ctk.CTk):
             font=ctk.CTkFont(size=16, weight="bold"),
         ).grid(row=0, column=0, padx=16, pady=12, sticky="w")
 
-        db_path = get_profile_db_path(
-            profile.name,
-            base_dir=self._profile_service.profiles_dir.parent,
-        )
+        base_dir = self._profile_service.profiles_dir.parent
+        db_path = get_profile_db_path(profile.name, base_dir=base_dir)
+        attachments_dir = get_profile_attachments_dir(profile.name, base_dir=base_dir)
         category_repo = CategoryRepository(db_path)
         transaction_repo = TransactionRepository(db_path)
         budget_repo = BudgetRepository(db_path)
@@ -83,6 +82,7 @@ class SpendWiseApp(ctk.CTk):
         transaction_service = TransactionService(
             transaction_repo,
             category_repo=category_repo,
+            attachments_dir=attachments_dir,
         )
         budget_service = BudgetService(
             budget_repo,

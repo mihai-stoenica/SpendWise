@@ -31,6 +31,8 @@ class TransactionView(ctk.CTkFrame):
         self._categories_by_name: dict[str, Category] = {}
         self._categories_by_id: dict[int, Category] = {}
         self._editing_id: int | None = None
+        self._pending_attachment_source: Path | None = None
+        self._current_attachment_rel: str | None = None
 
         self._build_ui()
         self.refresh_all()
@@ -72,7 +74,7 @@ class TransactionView(ctk.CTkFrame):
         form_frame.grid_columnconfigure(3, weight=1)
 
         ctk.CTkLabel(form_frame, text="Type:").grid(
-            row=0, column=0, padx=(12, 6), pady=8, sticky="w"
+            row=0, column=0, padx=(12, 6), pady=6, sticky="w"
         )
         self._type_menu = ctk.CTkOptionMenu(
             form_frame,
@@ -80,19 +82,19 @@ class TransactionView(ctk.CTkFrame):
             width=120,
         )
         self._type_menu.set("expense")
-        self._type_menu.grid(row=0, column=1, padx=6, pady=8, sticky="w")
+        self._type_menu.grid(row=0, column=1, padx=6, pady=6, sticky="w")
 
         ctk.CTkLabel(form_frame, text="Amount (RON):").grid(
-            row=0, column=2, padx=(12, 6), pady=8, sticky="w"
+            row=0, column=2, padx=(12, 6), pady=6, sticky="w"
         )
         self._amount_entry = ctk.CTkEntry(form_frame, placeholder_text="e.g. 45.50")
-        self._amount_entry.grid(row=0, column=3, padx=(6, 12), pady=8, sticky="ew")
+        self._amount_entry.grid(row=0, column=3, padx=(6, 12), pady=6, sticky="ew")
 
         ctk.CTkLabel(form_frame, text="Date:").grid(
-            row=1, column=0, padx=(12, 6), pady=8, sticky="w"
+            row=1, column=0, padx=(12, 6), pady=6, sticky="w"
         )
         date_box = ctk.CTkFrame(form_frame, fg_color="transparent")
-        date_box.grid(row=1, column=1, padx=6, pady=8, sticky="ew")
+        date_box.grid(row=1, column=1, padx=6, pady=6, sticky="ew")
         date_box.grid_columnconfigure(0, weight=1)
 
         self._date_entry = ctk.CTkEntry(date_box)
@@ -107,19 +109,49 @@ class TransactionView(ctk.CTkFrame):
         ).grid(row=0, column=1)
 
         ctk.CTkLabel(form_frame, text="Category:").grid(
-            row=1, column=2, padx=(12, 6), pady=8, sticky="w"
+            row=1, column=2, padx=(12, 6), pady=6, sticky="w"
         )
         self._category_menu = ctk.CTkOptionMenu(form_frame, values=["Other"])
-        self._category_menu.grid(row=1, column=3, padx=(6, 12), pady=8, sticky="ew")
+        self._category_menu.grid(row=1, column=3, padx=(6, 12), pady=6, sticky="ew")
 
         ctk.CTkLabel(form_frame, text="Note:").grid(
-            row=2, column=0, padx=(12, 6), pady=8, sticky="w"
+            row=2, column=0, padx=(12, 6), pady=6, sticky="w"
         )
         self._note_entry = ctk.CTkEntry(form_frame, placeholder_text="Optional description")
-        self._note_entry.grid(row=2, column=1, columnspan=2, padx=6, pady=8, sticky="ew")
+        self._note_entry.grid(row=2, column=1, columnspan=3, padx=(6, 12), pady=6, sticky="ew")
+
+        ctk.CTkLabel(form_frame, text="Attachment:").grid(
+            row=3, column=0, padx=(12, 6), pady=(4, 8), sticky="w"
+        )
+        attach_box = ctk.CTkFrame(form_frame, fg_color="transparent")
+        attach_box.grid(row=3, column=1, columnspan=2, padx=6, pady=(4, 8), sticky="ew")
+        attach_box.grid_columnconfigure(2, weight=1)
+
+        ctk.CTkButton(
+            attach_box,
+            text="Attach File",
+            width=95,
+            command=self._handle_pick_attachment,
+        ).grid(row=0, column=0, padx=(0, 6))
+
+        self._clear_attach_btn = ctk.CTkButton(
+            attach_box,
+            text="Remove",
+            width=70,
+            fg_color="gray40",
+            command=self._clear_attachment,
+        )
+
+        self._attachment_label = ctk.CTkLabel(
+            attach_box,
+            text="No file attached",
+            font=ctk.CTkFont(size=12),
+            text_color="gray60",
+        )
+        self._attachment_label.grid(row=0, column=2, padx=6, sticky="w")
 
         btn_box = ctk.CTkFrame(form_frame, fg_color="transparent")
-        btn_box.grid(row=2, column=3, padx=(6, 12), pady=8, sticky="e")
+        btn_box.grid(row=3, column=3, padx=(6, 12), pady=(4, 8), sticky="e")
 
         self._submit_btn = ctk.CTkButton(
             btn_box,
@@ -228,6 +260,52 @@ class TransactionView(ctk.CTkFrame):
         self._list_frame = ctk.CTkScrollableFrame(self, label_text="Transactions")
         self._list_frame.grid(row=4, column=0, padx=16, pady=(4, 12), sticky="nsew")
         self._list_frame.grid_columnconfigure(0, weight=1)
+
+    def _display_attachment_name(self, rel_name: str) -> str:
+        if "_" in rel_name:
+            prefix, rest = rel_name.split("_", 1)
+            if len(prefix) == 32:
+                return rest
+        return rel_name
+
+    def _update_attachment_display(self) -> None:
+        if self._pending_attachment_source is not None:
+            self._attachment_label.configure(
+                text=self._pending_attachment_source.name,
+                text_color=("gray10", "gray90"),
+            )
+            self._clear_attach_btn.grid(row=0, column=1, padx=(0, 6))
+        elif self._current_attachment_rel is not None:
+            self._attachment_label.configure(
+                text=self._display_attachment_name(self._current_attachment_rel),
+                text_color=("gray10", "gray90"),
+            )
+            self._clear_attach_btn.grid(row=0, column=1, padx=(0, 6))
+        else:
+            self._attachment_label.configure(text="No file attached", text_color="gray60")
+            self._clear_attach_btn.grid_forget()
+
+    def _handle_pick_attachment(self) -> None:
+        chosen = filedialog.askopenfilename(
+            parent=self.winfo_toplevel(),
+            title="Select Receipt or Attachment",
+        )
+        if not chosen:
+            return
+        self._pending_attachment_source = Path(chosen)
+        self._update_attachment_display()
+
+    def _clear_attachment(self) -> None:
+        self._pending_attachment_source = None
+        self._current_attachment_rel = None
+        self._update_attachment_display()
+
+    def _handle_open_attachment(self, relative_path: str) -> None:
+        try:
+            self._tx_service.open_attachment(relative_path)
+            self._status_label.configure(text="")
+        except (ValueError, OSError) as exc:
+            self._status_label.configure(text=str(exc), text_color="tomato")
 
     def _open_date_picker(
         self,
@@ -392,13 +470,25 @@ class TransactionView(ctk.CTkFrame):
                 font=ctk.CTkFont(size=13),
             ).grid(row=0, column=0, padx=12, pady=8, sticky="w")
 
+            next_col = 1
+            if tx.attachment_path:
+                ctk.CTkButton(
+                    row,
+                    text="Receipt",
+                    width=70,
+                    fg_color="#2980b9",
+                    hover_color="#1f618d",
+                    command=lambda rel=tx.attachment_path: self._handle_open_attachment(rel),
+                ).grid(row=0, column=next_col, padx=4, pady=6)
+                next_col += 1
+
             if tx.id is not None:
                 ctk.CTkButton(
                     row,
                     text="Edit",
                     width=65,
                     command=lambda item=tx: self._start_edit(item),
-                ).grid(row=0, column=1, padx=4, pady=6)
+                ).grid(row=0, column=next_col, padx=4, pady=6)
 
                 ctk.CTkButton(
                     row,
@@ -407,7 +497,7 @@ class TransactionView(ctk.CTkFrame):
                     fg_color="firebrick",
                     hover_color="darkred",
                     command=lambda tid=tx.id: self._handle_delete(tid),
-                ).grid(row=0, column=2, padx=(4, 10), pady=6)
+                ).grid(row=0, column=next_col + 1, padx=(4, 10), pady=6)
 
     def _start_edit(self, tx: Transaction) -> None:
         self._editing_id = tx.id
@@ -424,6 +514,10 @@ class TransactionView(ctk.CTkFrame):
         if tx.note:
             self._note_entry.insert(0, tx.note)
 
+        self._pending_attachment_source = None
+        self._current_attachment_rel = tx.attachment_path
+        self._update_attachment_display()
+
         self._submit_btn.configure(text="Save Changes")
         self._cancel_btn.grid(row=0, column=1, padx=4)
         self._status_label.configure(text="")
@@ -435,6 +529,9 @@ class TransactionView(ctk.CTkFrame):
         self._date_entry.delete(0, "end")
         self._date_entry.insert(0, dt_date.today().isoformat())
         self._note_entry.delete(0, "end")
+        self._pending_attachment_source = None
+        self._current_attachment_rel = None
+        self._update_attachment_display()
         self._submit_btn.configure(text="Add Transaction")
         self._cancel_btn.grid_forget()
         self._status_label.configure(text="")
@@ -449,6 +546,10 @@ class TransactionView(ctk.CTkFrame):
         note = self._note_entry.get()
 
         try:
+            attachment_rel = self._current_attachment_rel
+            if self._pending_attachment_source is not None:
+                attachment_rel = self._tx_service.save_attachment(self._pending_attachment_source)
+
             if self._editing_id is None:
                 self._tx_service.add_transaction(
                     date=date_str,
@@ -456,6 +557,7 @@ class TransactionView(ctk.CTkFrame):
                     tx_type=tx_type,
                     category_id=category_id,
                     note=note,
+                    attachment_path=attachment_rel,
                 )
             else:
                 self._tx_service.update_transaction(
@@ -465,12 +567,13 @@ class TransactionView(ctk.CTkFrame):
                     tx_type=tx_type,
                     category_id=category_id,
                     note=note,
+                    attachment_path=attachment_rel,
                 )
             self._reset_form()
             self.refresh_all()
             if self._on_changed is not None:
                 self._on_changed()
-        except ValueError as exc:
+        except (ValueError, OSError) as exc:
             self._status_label.configure(text=str(exc), text_color="tomato")
 
     def _handle_delete(self, transaction_id: int) -> None:

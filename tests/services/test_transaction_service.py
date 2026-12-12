@@ -254,3 +254,87 @@ def test_search_transactions_validation_errors(temp_db_path: Path) -> None:
 
     with pytest.raises(ValueError, match="Start date cannot be after end date"):
         tx_service.search_transactions(start_date="2026-12-10", end_date="2026-11-01")
+
+
+def test_attachment_copy_relative_path_and_open(temp_db_path: Path, tmp_path: Path) -> None:
+    attachments_dir = tmp_path / "profile" / "attachments"
+    tx_service = TransactionService(
+        TransactionRepository(temp_db_path),
+        attachments_dir=attachments_dir,
+    )
+
+    external_file = tmp_path / "receipt.txt"
+    external_file.write_text("Kaufland total 85.50 RON", encoding="utf-8")
+
+    rel1 = tx_service.save_attachment(external_file)
+    rel2 = tx_service.save_attachment(external_file)
+    assert rel1 != rel2
+    assert rel1.endswith("_receipt.txt")
+    assert not Path(rel1).is_absolute()
+
+    external_file.unlink()
+
+    tx = tx_service.add_transaction(
+        date="2026-12-12",
+        amount="85.50",
+        tx_type="expense",
+        category_id=None,
+        note="Groceries receipt",
+        attachment_path=rel1,
+    )
+    assert tx.attachment_path == rel1
+
+    resolved = tx_service.resolve_attachment_path(rel1)
+    assert resolved == (attachments_dir / rel1).resolve()
+    assert resolved.read_text(encoding="utf-8") == "Kaufland total 85.50 RON"
+
+    with (
+        patch("spendwise.services.transaction_service.sys.platform", "win32"),
+        patch("spendwise.services.transaction_service.os.startfile", create=True) as mock_start,
+    ):
+        assert tx_service.open_attachment(rel1) == resolved
+        mock_start.assert_called_once_with(resolved)
+
+    with (
+        patch("spendwise.services.transaction_service.sys.platform", "darwin"),
+        patch("spendwise.services.transaction_service.subprocess.Popen") as mock_popen,
+    ):
+        tx_service.open_attachment(rel1)
+        mock_popen.assert_called_once_with(["open", str(resolved)])
+
+    with (
+        patch("spendwise.services.transaction_service.sys.platform", "linux"),
+        patch("spendwise.services.transaction_service.subprocess.Popen") as mock_popen,
+    ):
+        tx_service.open_attachment(rel1)
+        mock_popen.assert_called_once_with(["xdg-open", str(resolved)])
+
+
+def test_attachment_validation_errors(temp_db_path: Path, tmp_path: Path) -> None:
+    no_dir_service = TransactionService(TransactionRepository(temp_db_path))
+    sample = tmp_path / "sample.txt"
+    sample.write_text("data", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="not configured"):
+        no_dir_service.save_attachment(sample)
+
+    with pytest.raises(ValueError, match="not configured"):
+        no_dir_service.resolve_attachment_path("receipt.txt")
+
+    attachments_dir = tmp_path / "attachments"
+    tx_service = TransactionService(
+        TransactionRepository(temp_db_path),
+        attachments_dir=attachments_dir,
+    )
+
+    with pytest.raises(ValueError, match="does not exist"):
+        tx_service.save_attachment(tmp_path / "missing.pdf")
+
+    with pytest.raises(ValueError, match="cannot be empty"):
+        tx_service.resolve_attachment_path("   ")
+
+    with pytest.raises(ValueError, match="Invalid attachment path"):
+        tx_service.resolve_attachment_path("../sample.txt")
+
+    with pytest.raises(ValueError, match="not found"):
+        tx_service.resolve_attachment_path("does_not_exist.pdf")

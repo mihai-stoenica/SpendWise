@@ -1,6 +1,12 @@
+import os
+import shutil
+import subprocess
+import sys
+import uuid
 from collections import defaultdict
 from datetime import date as dt_date
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from pathlib import Path
 
 from spendwise.models import Transaction, TransactionType
 from spendwise.repositories.category_repo import CategoryRepository
@@ -40,9 +46,11 @@ class TransactionService:
         self,
         repo: TransactionRepository,
         category_repo: CategoryRepository | None = None,
+        attachments_dir: Path | None = None,
     ) -> None:
         self._repo = repo
         self._category_repo = category_repo
+        self._attachments_dir = attachments_dir
 
     def _validate_date(self, date_str: str) -> str:
         cleaned = date_str.strip()
@@ -72,6 +80,43 @@ class TransactionService:
         if self._category_repo is not None and self._category_repo.get_by_id(category_id) is None:
             raise ValueError(f"Category with id {category_id} does not exist.")
         return category_id
+
+    def save_attachment(self, source_path: Path) -> str:
+        if self._attachments_dir is None:
+            raise ValueError("Attachments directory is not configured.")
+        source = Path(source_path)
+        if not source.is_file():
+            raise ValueError("Selected attachment file does not exist.")
+
+        self._attachments_dir.mkdir(parents=True, exist_ok=True)
+        relative_name = f"{uuid.uuid4().hex}_{source.name}"
+        shutil.copy2(source, self._attachments_dir / relative_name)
+        return relative_name
+
+    def resolve_attachment_path(self, relative_path: str) -> Path:
+        if self._attachments_dir is None:
+            raise ValueError("Attachments directory is not configured.")
+        cleaned = relative_path.strip()
+        if not cleaned:
+            raise ValueError("Attachment path cannot be empty.")
+
+        base_dir = self._attachments_dir.resolve()
+        candidate = (base_dir / cleaned).resolve()
+        if base_dir not in candidate.parents:
+            raise ValueError("Invalid attachment path.")
+        if not candidate.is_file():
+            raise ValueError("Attachment file not found.")
+        return candidate
+
+    def open_attachment(self, relative_path: str) -> Path:
+        resolved = self.resolve_attachment_path(relative_path)
+        if sys.platform == "win32":
+            os.startfile(resolved)
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", str(resolved)])
+        else:
+            subprocess.Popen(["xdg-open", str(resolved)])
+        return resolved
 
     def list_transactions(self) -> list[Transaction]:
         return self._repo.list_all()
