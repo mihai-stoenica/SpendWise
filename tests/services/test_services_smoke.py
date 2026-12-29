@@ -22,7 +22,7 @@ def test_service_classes_instantiate(temp_db_path: Path) -> None:
     assert tx_service is not None
     assert budget_service is not None
     assert AlertService(budget_service) is not None
-    assert ForecastService() is not None
+    assert ForecastService(tx_repo) is not None
     assert ExportService(tx_repo) is not None
     assert ReportService(tx_service) is not None
     assert "Groceries" in DEFAULT_CATEGORIES

@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from datetime import date as dt_date
 
 import customtkinter as ctk
@@ -15,11 +16,13 @@ class BudgetView(ctk.CTkFrame):
         budget_service: BudgetService,
         category_service: CategoryService,
         transaction_service: TransactionService,
+        on_changed: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(master)
         self._budget_service = budget_service
         self._cat_service = category_service
         self._tx_service = transaction_service
+        self._on_changed = on_changed
         self._categories_by_name: dict[str, Category] = {}
 
         self._build_ui()
@@ -182,6 +185,8 @@ class BudgetView(ctk.CTkFrame):
                 text_color="#2ecc71",
             )
             self.refresh_all()
+            if self._on_changed is not None:
+                self._on_changed()
         except ValueError as exc:
             self._status_label.configure(text=str(exc), text_color="tomato")
 
@@ -190,5 +195,7 @@ class BudgetView(ctk.CTkFrame):
             self._budget_service.delete_budget(category_id)
             self._status_label.configure(text="")
             self.refresh_all()
+            if self._on_changed is not None:
+                self._on_changed()
         except ValueError as exc:
             self._status_label.configure(text=str(exc), text_color="tomato")

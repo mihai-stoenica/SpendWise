@@ -1,7 +1,12 @@
 import customtkinter as ctk
 
+from spendwise.ml.forecaster import SklearnSpendingForecaster
 from spendwise.models import Profile
-from spendwise.paths import get_profile_attachments_dir, get_profile_db_path
+from spendwise.paths import (
+    get_profile_attachments_dir,
+    get_profile_db_path,
+    get_profile_models_dir,
+)
 from spendwise.repositories.budget_repo import BudgetRepository
 from spendwise.repositories.category_repo import CategoryRepository
 from spendwise.repositories.transaction_repo import TransactionRepository
@@ -9,6 +14,7 @@ from spendwise.services.alert_service import AlertService
 from spendwise.services.budget_service import BudgetService
 from spendwise.services.category_service import CategoryService
 from spendwise.services.export_service import ExportService
+from spendwise.services.forecast_service import ForecastService
 from spendwise.services.profile_service import ProfileService
 from spendwise.services.report_service import ReportService
 from spendwise.services.seed_service import seed_demo_transactions
@@ -16,6 +22,7 @@ from spendwise.services.transaction_service import TransactionService
 from spendwise.ui.budget_view import BudgetView
 from spendwise.ui.category_view import CategoryView
 from spendwise.ui.dashboard_view import DashboardView
+from spendwise.ui.forecast_view import ForecastView
 from spendwise.ui.profile_view import ProfileView
 from spendwise.ui.transaction_view import TransactionView
 
@@ -75,6 +82,7 @@ class SpendWiseApp(ctk.CTk):
         base_dir = self._profile_service.profiles_dir.parent
         db_path = get_profile_db_path(profile.name, base_dir=base_dir)
         attachments_dir = get_profile_attachments_dir(profile.name, base_dir=base_dir)
+        models_dir = get_profile_models_dir(profile.name, base_dir=base_dir)
         category_repo = CategoryRepository(db_path)
         transaction_repo = TransactionRepository(db_path)
         budget_repo = BudgetRepository(db_path)
@@ -98,12 +106,19 @@ class SpendWiseApp(ctk.CTk):
             transaction_repo,
             category_repo=category_repo,
         )
+        forecast_service = ForecastService(
+            transaction_repo=transaction_repo,
+            category_repo=category_repo,
+            budget_repo=budget_repo,
+            forecaster=SklearnSpendingForecaster(model_path=models_dir / "forecaster.joblib"),
+        )
         report_service = ReportService(transaction_service)
 
         tabs = ctk.CTkTabview(shell)
         tabs.grid(row=1, column=0, padx=16, pady=(4, 16), sticky="nsew")
         tabs.add("Transactions")
         tabs.add("Budgets")
+        tabs.add("Forecast")
         tabs.add("Dashboard")
         tabs.add("Categories")
 
@@ -114,6 +129,10 @@ class SpendWiseApp(ctk.CTk):
         budgets_tab = tabs.tab("Budgets")
         budgets_tab.grid_rowconfigure(0, weight=1)
         budgets_tab.grid_columnconfigure(0, weight=1)
+
+        forecast_tab = tabs.tab("Forecast")
+        forecast_tab.grid_rowconfigure(0, weight=1)
+        forecast_tab.grid_columnconfigure(0, weight=1)
 
         dashboard_tab = tabs.tab("Dashboard")
         dashboard_tab.grid_rowconfigure(0, weight=1)
@@ -132,17 +151,25 @@ class SpendWiseApp(ctk.CTk):
         dashboard_view.grid(row=0, column=0, sticky="nsew")
         self._dashboard_view = dashboard_view
 
+        forecast_view = ForecastView(
+            forecast_tab,
+            forecast_service=forecast_service,
+        )
+        forecast_view.grid(row=0, column=0, sticky="nsew")
+
         budget_view = BudgetView(
             budgets_tab,
             budget_service=budget_service,
             category_service=category_service,
             transaction_service=transaction_service,
+            on_changed=forecast_view.refresh,
         )
         budget_view.grid(row=0, column=0, sticky="nsew")
 
         def _on_transactions_changed() -> None:
             dashboard_view.refresh_charts()
             budget_view.refresh_all()
+            forecast_view.refresh()
 
         tx_view = TransactionView(
             transactions_tab,
@@ -159,6 +186,7 @@ class SpendWiseApp(ctk.CTk):
         def _on_categories_changed() -> None:
             tx_view.refresh_all()
             budget_view.refresh_all()
+            forecast_view.refresh()
             dashboard_view.refresh_charts()
 
         category_view = CategoryView(
@@ -176,6 +204,7 @@ class SpendWiseApp(ctk.CTk):
             )
             tx_view.refresh_all()
             budget_view.refresh_all()
+            forecast_view.refresh()
             dashboard_view.refresh_charts()
 
         ctk.CTkButton(
