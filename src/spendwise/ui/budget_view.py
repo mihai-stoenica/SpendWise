@@ -120,7 +120,16 @@ class BudgetView(ctk.CTkFrame):
         pct = int(round(item.ratio * 100))
         spent_str = format_minor_amount(item.spent)
         limit_str = format_minor_amount(item.monthly_amount)
-        label_text = f"{item.category_name}:  {spent_str} / {limit_str} RON  ({pct}%)"
+        status_tag = ""
+        bar_color = "#2ecc71"
+        if item.ratio >= 1.0:
+            bar_color = "#e74c3c"
+            status_tag = "  [100% LIMIT REACHED]"
+        elif item.ratio >= 0.8:
+            bar_color = "#f39c12"
+            status_tag = "  [80% WARNING]"
+
+        label_text = f"{item.category_name}:  {spent_str} / {limit_str} RON  ({pct}%){status_tag}"
 
         ctk.CTkLabel(
             row,
@@ -143,12 +152,6 @@ class BudgetView(ctk.CTkFrame):
             hover_color="darkred",
             command=lambda cid=item.budget.category_id: self._handle_delete(cid),
         ).grid(row=0, column=2, rowspan=2, padx=(4, 10), pady=8)
-
-        bar_color = "#2ecc71"
-        if item.ratio >= 1.0:
-            bar_color = "#e74c3c"
-        elif item.ratio >= 0.8:
-            bar_color = "#f39c12"
 
         bar = ctk.CTkProgressBar(row, progress_color=bar_color)
         bar.set(min(item.ratio, 1.0))

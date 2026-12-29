@@ -1,11 +1,13 @@
 from collections.abc import Callable
 from datetime import date as dt_date
 from pathlib import Path
-from tkinter import filedialog
+from tkinter import filedialog, messagebox
 
 import customtkinter as ctk
 
 from spendwise.models import Category, Transaction
+from spendwise.services.alert_service import AlertService, format_alert_message
+from spendwise.services.budget_service import BudgetService
 from spendwise.services.category_service import CategoryService
 from spendwise.services.export_service import ExportService
 from spendwise.services.transaction_service import TransactionService, format_minor_amount
@@ -19,6 +21,8 @@ class TransactionView(ctk.CTkFrame):
         transaction_service: TransactionService,
         category_service: CategoryService,
         export_service: ExportService | None = None,
+        budget_service: BudgetService | None = None,
+        alert_service: AlertService | None = None,
         profile_name: str = "Default",
         on_changed: Callable[[], None] | None = None,
     ) -> None:
@@ -26,6 +30,8 @@ class TransactionView(ctk.CTkFrame):
         self._tx_service = transaction_service
         self._cat_service = category_service
         self._export_service = export_service
+        self._budget_service = budget_service
+        self._alert_service = alert_service
         self._profile_name = profile_name
         self._on_changed = on_changed
         self._categories_by_name: dict[str, Category] = {}
@@ -546,12 +552,27 @@ class TransactionView(ctk.CTkFrame):
         note = self._note_entry.get()
 
         try:
+            previous_spent: int | None = None
+            if (
+                tx_type == "expense"
+                and category_id is not None
+                and self._budget_service is not None
+            ):
+                try:
+                    dt_date.fromisoformat(date_str.strip())
+                    previous_spent = self._budget_service.get_month_spending_for_category(
+                        category_id,
+                        date_str.strip()[:7],
+                    )
+                except ValueError:
+                    previous_spent = None
+
             attachment_rel = self._current_attachment_rel
             if self._pending_attachment_source is not None:
                 attachment_rel = self._tx_service.save_attachment(self._pending_attachment_source)
 
             if self._editing_id is None:
-                self._tx_service.add_transaction(
+                saved_tx = self._tx_service.add_transaction(
                     date=date_str,
                     amount=amount_str,
                     tx_type=tx_type,
@@ -560,7 +581,7 @@ class TransactionView(ctk.CTkFrame):
                     attachment_path=attachment_rel,
                 )
             else:
-                self._tx_service.update_transaction(
+                saved_tx = self._tx_service.update_transaction(
                     transaction_id=self._editing_id,
                     date=date_str,
                     amount=amount_str,
@@ -573,15 +594,40 @@ class TransactionView(ctk.CTkFrame):
             self.refresh_all()
             if self._on_changed is not None:
                 self._on_changed()
+
+            if self._alert_service is not None:
+                alert = self._alert_service.evaluate_transaction(
+                    saved_tx,
+                    previous_spent=previous_spent,
+                )
+                if alert is not None:
+                    alert_msg = format_alert_message(alert)
+                    alert_color = "#e74c3c" if alert.level == 100 else "#f39c12"
+                    self._status_label.configure(text=alert_msg, text_color=alert_color)
+                    title = (
+                        "Budget Exceeded (100%)" if alert.level == 100 else "Budget Warning (80%)"
+                    )
+                    messagebox.showwarning(title, alert_msg, parent=self.winfo_toplevel())
         except (ValueError, OSError) as exc:
             self._status_label.configure(text=str(exc), text_color="tomato")
 
     def _handle_delete(self, transaction_id: int) -> None:
         try:
+            deleted_tx = self._tx_service.get_transaction(transaction_id)
             self._tx_service.delete_transaction(transaction_id)
             if self._editing_id == transaction_id:
                 self._reset_form()
             self._status_label.configure(text="")
+            if (
+                self._alert_service is not None
+                and deleted_tx.type == "expense"
+                and deleted_tx.category_id is not None
+            ):
+                self._alert_service.check_alert(
+                    deleted_tx.category_id,
+                    deleted_tx.date[:7],
+                    send_notification=False,
+                )
             self.refresh_all()
             if self._on_changed is not None:
                 self._on_changed()

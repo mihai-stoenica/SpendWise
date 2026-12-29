@@ -5,6 +5,7 @@ from spendwise.paths import get_profile_attachments_dir, get_profile_db_path
 from spendwise.repositories.budget_repo import BudgetRepository
 from spendwise.repositories.category_repo import CategoryRepository
 from spendwise.repositories.transaction_repo import TransactionRepository
+from spendwise.services.alert_service import AlertService
 from spendwise.services.budget_service import BudgetService
 from spendwise.services.category_service import CategoryService
 from spendwise.services.export_service import ExportService
@@ -89,6 +90,10 @@ class SpendWiseApp(ctk.CTk):
             category_repo=category_repo,
             transaction_repo=transaction_repo,
         )
+        alert_service = AlertService(
+            budget_service=budget_service,
+            category_repo=category_repo,
+        )
         export_service = ExportService(
             transaction_repo,
             category_repo=category_repo,
@@ -144,6 +149,8 @@ class SpendWiseApp(ctk.CTk):
             transaction_service=transaction_service,
             category_service=category_service,
             export_service=export_service,
+            budget_service=budget_service,
+            alert_service=alert_service,
             profile_name=profile.name,
             on_changed=_on_transactions_changed,
         )

@@ -16,11 +16,12 @@ from spendwise.services.transaction_service import TransactionService
 def test_service_classes_instantiate(temp_db_path: Path) -> None:
     tx_repo = TransactionRepository(temp_db_path)
     tx_service = TransactionService(tx_repo)
+    budget_service = BudgetService(BudgetRepository(temp_db_path))
     assert ProfileService() is not None
     assert CategoryService(CategoryRepository(temp_db_path)) is not None
     assert tx_service is not None
-    assert BudgetService(BudgetRepository(temp_db_path)) is not None
-    assert AlertService() is not None
+    assert budget_service is not None
+    assert AlertService(budget_service) is not None
     assert ForecastService() is not None
     assert ExportService(tx_repo) is not None
     assert ReportService(tx_service) is not None
