@@ -8,6 +8,7 @@ from datetime import date as dt_date
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
 
+from spendwise.ml.interfaces import CategoryPredictor
 from spendwise.models import Transaction, TransactionType
 from spendwise.repositories.category_repo import CategoryRepository
 from spendwise.repositories.transaction_repo import TransactionRepository
@@ -47,10 +48,12 @@ class TransactionService:
         repo: TransactionRepository,
         category_repo: CategoryRepository | None = None,
         attachments_dir: Path | None = None,
+        category_predictor: CategoryPredictor | None = None,
     ) -> None:
         self._repo = repo
         self._category_repo = category_repo
         self._attachments_dir = attachments_dir
+        self._category_predictor = category_predictor
 
     def _validate_date(self, date_str: str) -> str:
         cleaned = date_str.strip()
@@ -118,6 +121,29 @@ class TransactionService:
             subprocess.Popen(["xdg-open", str(resolved)])
         return resolved
 
+    def suggest_category(self, text: str) -> tuple[str, float] | None:
+        if self._category_predictor is None or not text.strip():
+            return None
+        suggestion = self._category_predictor.suggest(text)
+        if suggestion is None:
+            return None
+        cat_name, confidence = suggestion
+        if self._category_repo is not None:
+            existing = self._category_repo.get_by_name(cat_name)
+            if existing is None:
+                return None
+            cat_name = existing.name
+        return cat_name, confidence
+
+    def learn_category(self, text: str, category_id: int | None) -> None:
+        if self._category_predictor is None or category_id is None or not text.strip():
+            return
+        if self._category_repo is None:
+            return
+        cat = self._category_repo.get_by_id(category_id)
+        if cat is not None:
+            self._category_predictor.learn(text.strip(), cat.name)
+
     def list_transactions(self) -> list[Transaction]:
         return self._repo.list_all()
 
@@ -170,7 +196,7 @@ class TransactionService:
         else:
             minor_amount = parse_amount_to_minor(amount)
 
-        return self._repo.add(
+        created = self._repo.add(
             date=valid_date,
             amount=minor_amount,
             tx_type=valid_type,
@@ -178,6 +204,9 @@ class TransactionService:
             note=note.strip(),
             attachment_path=attachment_path,
         )
+        if created.note and created.category_id is not None:
+            self.learn_category(created.note, created.category_id)
+        return created
 
     def update_transaction(
         self,
@@ -212,6 +241,8 @@ class TransactionService:
         )
         if updated is None:
             raise ValueError(f"Transaction with id {transaction_id} does not exist.")
+        if updated.note and updated.category_id is not None:
+            self.learn_category(updated.note, updated.category_id)
         return updated
 
     def delete_transaction(self, transaction_id: int) -> None:

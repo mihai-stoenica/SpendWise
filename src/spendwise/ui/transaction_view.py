@@ -39,6 +39,7 @@ class TransactionView(ctk.CTkFrame):
         self._editing_id: int | None = None
         self._pending_attachment_source: Path | None = None
         self._current_attachment_rel: str | None = None
+        self._suggested_category: str | None = None
 
         self._build_ui()
         self.refresh_all()
@@ -124,7 +125,30 @@ class TransactionView(ctk.CTkFrame):
             row=2, column=0, padx=(12, 6), pady=6, sticky="w"
         )
         self._note_entry = ctk.CTkEntry(form_frame, placeholder_text="Optional description")
-        self._note_entry.grid(row=2, column=1, columnspan=3, padx=(6, 12), pady=6, sticky="ew")
+        self._note_entry.grid(row=2, column=1, columnspan=2, padx=6, pady=6, sticky="ew")
+        self._note_entry.bind("<KeyRelease>", lambda _: self._update_category_suggestion())
+
+        suggest_box = ctk.CTkFrame(form_frame, fg_color="transparent")
+        suggest_box.grid(row=2, column=3, padx=(6, 12), pady=6, sticky="ew")
+        suggest_box.grid_columnconfigure(0, weight=1)
+
+        self._suggestion_label = ctk.CTkLabel(
+            suggest_box,
+            text="",
+            font=ctk.CTkFont(size=12),
+            text_color="#3498db",
+        )
+        self._suggestion_label.grid(row=0, column=0, padx=(0, 6), sticky="e")
+
+        self._apply_suggestion_btn = ctk.CTkButton(
+            suggest_box,
+            text="Apply",
+            width=62,
+            height=26,
+            fg_color="#2980b9",
+            hover_color="#1f618d",
+            command=self._apply_suggested_category,
+        )
 
         ctk.CTkLabel(form_frame, text="Attachment:").grid(
             row=3, column=0, padx=(12, 6), pady=(4, 8), sticky="w"
@@ -505,6 +529,33 @@ class TransactionView(ctk.CTkFrame):
                     command=lambda tid=tx.id: self._handle_delete(tid),
                 ).grid(row=0, column=next_col + 1, padx=(4, 10), pady=6)
 
+    def _update_category_suggestion(self) -> None:
+        note_text = self._note_entry.get()
+        suggestion = self._tx_service.suggest_category(note_text)
+        if suggestion is None:
+            self._clear_suggestion()
+            return
+        cat_name, confidence = suggestion
+        if cat_name not in self._categories_by_name:
+            self._clear_suggestion()
+            return
+        self._suggested_category = cat_name
+        pct = int(round(confidence * 100))
+        self._suggestion_label.configure(text=f"Suggested: {cat_name} ({pct}%)")
+        self._apply_suggestion_btn.grid(row=0, column=1)
+
+    def _apply_suggested_category(self) -> None:
+        if (
+            self._suggested_category is not None
+            and self._suggested_category in self._categories_by_name
+        ):
+            self._category_menu.set(self._suggested_category)
+
+    def _clear_suggestion(self) -> None:
+        self._suggested_category = None
+        self._suggestion_label.configure(text="")
+        self._apply_suggestion_btn.grid_forget()
+
     def _start_edit(self, tx: Transaction) -> None:
         self._editing_id = tx.id
         self._type_menu.set(tx.type)
@@ -523,6 +574,7 @@ class TransactionView(ctk.CTkFrame):
         self._pending_attachment_source = None
         self._current_attachment_rel = tx.attachment_path
         self._update_attachment_display()
+        self._clear_suggestion()
 
         self._submit_btn.configure(text="Save Changes")
         self._cancel_btn.grid(row=0, column=1, padx=4)
@@ -538,6 +590,7 @@ class TransactionView(ctk.CTkFrame):
         self._pending_attachment_source = None
         self._current_attachment_rel = None
         self._update_attachment_display()
+        self._clear_suggestion()
         self._submit_btn.configure(text="Add Transaction")
         self._cancel_btn.grid_forget()
         self._status_label.configure(text="")

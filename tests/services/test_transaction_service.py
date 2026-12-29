@@ -1,6 +1,6 @@
 from decimal import Decimal
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -338,3 +338,62 @@ def test_attachment_validation_errors(temp_db_path: Path, tmp_path: Path) -> Non
 
     with pytest.raises(ValueError, match="not found"):
         tx_service.resolve_attachment_path("does_not_exist.pdf")
+
+
+def test_category_suggestion_and_learning_in_transaction_service(temp_db_path: Path) -> None:
+    cat_repo = CategoryRepository(temp_db_path)
+    cat_service = CategoryService(cat_repo)
+    cats = {c.name: c.id for c in cat_service.list_categories() if c.id is not None}
+
+    no_pred_service = TransactionService(
+        TransactionRepository(temp_db_path), category_repo=cat_repo
+    )
+    assert no_pred_service.suggest_category("Kaufland") is None
+
+    mock_predictor = MagicMock()
+    mock_predictor.suggest.return_value = ("groceries", 0.85)
+    tx_service = TransactionService(
+        TransactionRepository(temp_db_path),
+        category_repo=cat_repo,
+        category_predictor=mock_predictor,
+    )
+
+    assert tx_service.suggest_category("   ") is None
+    assert tx_service.suggest_category("Kaufland 85 RON") == ("Groceries", 0.85)
+
+    mock_predictor.suggest.return_value = None
+    assert tx_service.suggest_category("Unknown text") is None
+
+    mock_predictor.suggest.return_value = ("DeletedCategory", 0.9)
+    assert tx_service.suggest_category("Something") is None
+
+    tx = tx_service.add_transaction(
+        date="2026-12-20",
+        amount="85.00",
+        tx_type="expense",
+        category_id=cats["Groceries"],
+        note="Kaufland weekly",
+    )
+    assert tx.id is not None
+    mock_predictor.learn.assert_called_once_with("Kaufland weekly", "Groceries")
+
+    tx_service.update_transaction(
+        transaction_id=tx.id,
+        date="2026-12-20",
+        amount="85.00",
+        tx_type="expense",
+        category_id=cats["Dining"],
+        note="Kaufland bistro",
+    )
+    assert mock_predictor.learn.call_count == 2
+    mock_predictor.learn.assert_called_with("Kaufland bistro", "Dining")
+
+    tx_service.learn_category("   ", cats["Dining"])
+    assert mock_predictor.learn.call_count == 2
+
+    no_cat_repo_service = TransactionService(
+        TransactionRepository(temp_db_path),
+        category_predictor=mock_predictor,
+    )
+    no_cat_repo_service.learn_category("Note", cats["Dining"])
+    assert mock_predictor.learn.call_count == 2

@@ -1,5 +1,6 @@
 import customtkinter as ctk
 
+from spendwise.ml.categorizer import SklearnCategoryPredictor
 from spendwise.ml.forecaster import SklearnSpendingForecaster
 from spendwise.models import Profile
 from spendwise.paths import (
@@ -87,11 +88,15 @@ class SpendWiseApp(ctk.CTk):
         transaction_repo = TransactionRepository(db_path)
         budget_repo = BudgetRepository(db_path)
 
+        category_predictor = SklearnCategoryPredictor(
+            model_path=models_dir / "categorizer.joblib",
+        )
         category_service = CategoryService(category_repo)
         transaction_service = TransactionService(
             transaction_repo,
             category_repo=category_repo,
             attachments_dir=attachments_dir,
+            category_predictor=category_predictor,
         )
         budget_service = BudgetService(
             budget_repo,
